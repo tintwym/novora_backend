@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import prod.tint_wym.novora_backend.dto.AccountingIntegrationDtos;
 import prod.tint_wym.novora_backend.entity.AccountingConnection;
+import prod.tint_wym.novora_backend.entity.ExpenseClaim;
 import prod.tint_wym.novora_backend.entity.Payroll;
 import prod.tint_wym.novora_backend.integration.AccountingClient;
 import prod.tint_wym.novora_backend.integration.AccountingIntegrationSettings;
@@ -177,6 +178,62 @@ public class AccountingIntegrationService {
             connection.setUpdatedAt(LocalDateTime.now());
             connections.save(connection);
             LOG.warn("Accounting payroll push failed for {}: {}", runId, message);
+        }
+    }
+
+    /**
+     * Best-effort push of an approved expense claim into Accounting. Failures are recorded on the
+     * connection and never roll back the HRMS claim approval.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void pushApprovedClaim(UUID organizationId, ExpenseClaim claim) {
+        if (!settings.isReady() || organizationId == null || claim == null || claim.getId() == null) {
+            return;
+        }
+        AccountingConnection connection = connections
+                .findByOrganizationId(organizationId)
+                .filter(AccountingConnection::isActive)
+                .orElse(null);
+        if (connection == null) {
+            return;
+        }
+
+        String employeeName = "-";
+        if (claim.getEmployee() != null) {
+            String first = claim.getEmployee().getFirstName() == null ? "" : claim.getEmployee().getFirstName();
+            String last = claim.getEmployee().getLastName() == null ? "" : claim.getEmployee().getLastName();
+            employeeName = (first + " " + last).trim();
+            if (employeeName.isBlank()) employeeName = "-";
+        }
+
+        LocalDate claimDate = claim.getClaimDate() != null ? claim.getClaimDate() : LocalDate.now();
+        BigDecimal amount = money(claim.getAmount());
+        if (amount.signum() <= 0) {
+            return;
+        }
+
+        try {
+            accountingClient.postClaimApproved(
+                    connection.getAccountingCompanyId(),
+                    claim.getId().toString(),
+                    claimDate,
+                    amount,
+                    claim.getCurrency(),
+                    claim.getCategory(),
+                    employeeName,
+                    claim.getVendor(),
+                    claim.getDescription());
+            connection.setLastSyncedAt(LocalDateTime.now());
+            connection.setLastError(null);
+            connection.setUpdatedAt(LocalDateTime.now());
+            connections.save(connection);
+            LOG.info("Pushed claim {} to Accounting company {}", claim.getId(), connection.getAccountingCompanyId());
+        } catch (Exception ex) {
+            String message = ex.getMessage() == null ? "Accounting claim push failed" : ex.getMessage();
+            connection.setLastError(message.length() > 1000 ? message.substring(0, 1000) : message);
+            connection.setUpdatedAt(LocalDateTime.now());
+            connections.save(connection);
+            LOG.warn("Accounting claim push failed for {}: {}", claim.getId(), message);
         }
     }
 

@@ -2,16 +2,57 @@ name: Keep Render awake
 
 on:
   schedule:
-    # Render free instances sleep after ~15 min idle; GitHub may delay runs by a few minutes.
-    - cron: "*/10 * * * *"
+    # Watchdog only. GitHub's */10 schedule is not reliable enough to beat
+    # Render's 15-minute idle spindown, so each run stays alive and re-queues itself.
+    - cron: "17 * * * *"
   workflow_dispatch:
+
+concurrency:
+  group: keep-render-awake
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 350
     steps:
-      - name: Ping liveness
+      - name: Ping Render every 10 minutes
+        env:
+          RENDER_LIVENESS_URL: https://novora-backend-wiem.onrender.com/actuator/health/liveness
         run: |
-          curl -fsS -m 180 --retry 2 --retry-delay 10 \
-            https://novora-backend-wiem.onrender.com/actuator/health/liveness
+          set -euo pipefail
+
+          ping_render() {
+            local attempt code body
+            body="$(mktemp)"
+            for attempt in 1 2 3 4 5 6 7 8; do
+              code="$(curl -sS -m 180 -o "$body" -w "%{http_code}" "$RENDER_LIVENESS_URL" || true)"
+              echo "$(date -u +%H:%M:%S) attempt=${attempt} http=${code} body=$(tr -d '\n' < "$body" | head -c 200)"
+              if [ "$code" = "200" ] && grep -q '"status":"UP"' "$body"; then
+                rm -f "$body"
+                return 0
+              fi
+              sleep $((attempt * 10))
+            done
+            rm -f "$body"
+            return 1
+          }
+
+          # Stay under GitHub's 6-hour job cap, and under Render's 15-minute idle window.
+          deadline=$((SECONDS + 340 * 60))
+          ping_render || echo "initial ping failed; continuing the keep-alive window"
+
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            sleep 600
+            ping_render || echo "ping failed; will retry on the next interval"
+          done
+
+      - name: Queue the next keep-alive window
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run keep-alive.yml --ref "${GITHUB_REF_NAME}"

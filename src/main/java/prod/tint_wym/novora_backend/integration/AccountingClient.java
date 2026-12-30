@@ -18,6 +18,7 @@ import org.springframework.web.client.RestClientResponseException;
 public class AccountingClient {
 
     static final String PAYROLL_PATH = "/api/v1/integrations/hrms/payroll-approved";
+    static final String CLAIM_PATH = "/api/v1/integrations/hrms/claim-approved";
 
     private final AccountingIntegrationSettings settings;
     private final RestClient restClient;
@@ -61,14 +62,60 @@ public class AccountingClient {
                     .retrieve()
                     .toBodilessEntity();
         } catch (RestClientResponseException ex) {
-            String detail = ex.getResponseBodyAsString();
-            if (detail == null || detail.isBlank()) {
-                detail = ex.getStatusText();
-            }
-            throw new IllegalStateException(
-                    "Accounting rejected payroll push (" + ex.getStatusCode().value() + "): " + trim(detail),
-                    ex);
+            throw reject("payroll push", ex);
         }
+    }
+
+    public void postClaimApproved(
+            UUID accountingCompanyId,
+            String claimId,
+            LocalDate claimDate,
+            BigDecimal amount,
+            String currency,
+            String category,
+            String employeeName,
+            String vendor,
+            String description) {
+        if (!settings.isReady()) {
+            throw new IllegalStateException("Accounting integration is not configured");
+        }
+        // Prefer the claim currency; default to Accounting base (MMK) when missing.
+        String ccy = currency == null ? "" : currency.trim().toUpperCase();
+        if (ccy.isBlank()) {
+            ccy = "MMK";
+        }
+        java.util.HashMap<String, Object> body = new java.util.HashMap<>();
+        body.put("claimId", claimId);
+        body.put("claimDate", claimDate.toString());
+        body.put("amount", amount);
+        body.put("currency", ccy);
+        body.put("category", category == null ? "" : category);
+        body.put("employeeName", employeeName == null ? "" : employeeName);
+        body.put("vendor", vendor == null ? "" : vendor);
+        body.put("description", description == null ? "" : description);
+        try {
+            restClient
+                    .post()
+                    .uri(settings.baseUrl() + CLAIM_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("X-Company-Id", accountingCompanyId.toString())
+                    .header("X-Actor", "hrms")
+                    .body(body)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException ex) {
+            throw reject("claim push", ex);
+        }
+    }
+
+    private static IllegalStateException reject(String what, RestClientResponseException ex) {
+        String detail = ex.getResponseBodyAsString();
+        if (detail == null || detail.isBlank()) {
+            detail = ex.getStatusText();
+        }
+        return new IllegalStateException(
+                "Accounting rejected " + what + " (" + ex.getStatusCode().value() + "): " + trim(detail),
+                ex);
     }
 
     private static String trim(String value) {

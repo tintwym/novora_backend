@@ -64,6 +64,8 @@ On the Render web service, set the same Neon vars as local `.env`:
 
 Vercel proxies `/api` → this Render URL. Neon is only the database.
 
+Render Free sleeps after ~15 minutes idle. The **Keep Render awake** GitHub Action pings `/actuator/health/liveness` every 10 minutes and re-queues itself, because GitHub `schedule` alone does not run often enough. Keep only this one Free web service awake: Render’s 750 monthly Free hours cover a single always-on service.
+
 ---
 
 ## Architecture (short)

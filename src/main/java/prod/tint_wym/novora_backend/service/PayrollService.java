@@ -295,12 +295,8 @@ public class PayrollService {
         row.setProcessedAt(LocalDateTime.now());
         row.setUpdatedAt(LocalDateTime.now());
         Payroll saved = payrollRepository.save(row);
-        accountingIntegrationService.pushProcessedPayroll(
-                orgId,
-                saved.getPayYear(),
-                saved.getPayMonth(),
-                payrollRepository.findAllByPayYearAndPayMonthOrderByEmployee_FirstNameAsc(
-                        saved.getPayYear(), saved.getPayMonth()));
+        // Do not push Accounting here — per-row mark would re-post full-month totals.
+        // Use processMonth (batch) so one journal is sent when drafts flip to processed.
         return toResponse(saved);
     }
 

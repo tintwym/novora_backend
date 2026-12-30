@@ -30,6 +30,8 @@ import prod.tint_wym.novora_backend.repository.AppUserRepository;
 import prod.tint_wym.novora_backend.repository.OrganizationRepository;
 import prod.tint_wym.novora_backend.firebase.FirebaseAuthenticationFilter;
 import prod.tint_wym.novora_backend.firebase.FirebaseTokenVerifier;
+import prod.tint_wym.novora_backend.suiteauth.SuiteJwtAuthenticationFilter;
+import prod.tint_wym.novora_backend.suiteauth.SuiteJwtService;
 import prod.tint_wym.novora_backend.tenancy.TenantFilter;
 import prod.tint_wym.novora_backend.tenancy.TrialExpiryFilter;
 
@@ -130,6 +132,15 @@ public class SecurityConfig {
     }
 
     @Bean
+    @ConditionalOnBean(SuiteJwtService.class)
+    public SuiteJwtAuthenticationFilter suiteJwtAuthenticationFilter(
+            SuiteJwtService suiteJwtService,
+            AppUserDetailsService appUserDetailsService,
+            AppUserRepository appUserRepository) {
+        return new SuiteJwtAuthenticationFilter(suiteJwtService, appUserDetailsService, appUserRepository);
+    }
+
+    @Bean
     public TrialExpiryFilter trialExpiryFilter(OrganizationRepository organizationRepository) {
         return new TrialExpiryFilter(organizationRepository);
     }
@@ -140,6 +151,8 @@ public class SecurityConfig {
             TenantFilter tenantFilter,
             TrialExpiryFilter trialExpiryFilter,
             ObjectProvider<FirebaseAuthenticationFilter> firebaseAuthenticationFilter,
+            ObjectProvider<SuiteJwtAuthenticationFilter> suiteJwtAuthenticationFilter,
+            SuiteJwtService suiteJwtService,
             @Value("${server.servlet.session.cookie.secure:true}") boolean sessionCookieSecure,
             @Value("${app.firebase.enabled:false}") boolean firebaseEnabled
     ) throws Exception {
@@ -157,11 +170,10 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(tokenRepository)
                         .csrfTokenRequestHandler(requestHandler)
-                        // Only skip CSRF for real Firebase Bearer credentials. A spoofed
-                        // "Authorization: Bearer …" must NOT bypass CSRF on cookie sessions
-                        // (especially when Firebase auth is disabled).
+                        // Skip CSRF for verified Bearer modes (Firebase / Suite JWT) and HMAC CRM
+                        // integration. A random Bearer string must not bypass CSRF on cookie sessions.
                         .ignoringRequestMatchers(req ->
-                                (firebaseEnabled && hasNonEmptyBearerToken(req))
+                                ((firebaseEnabled || suiteJwtService.isEnabled()) && hasNonEmptyBearerToken(req))
                                         || isSignedIntegrationRequest(req)))
                 .cors(Customizer.withDefaults())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
@@ -203,6 +215,8 @@ public class SecurityConfig {
                 .addFilterAfter(trialExpiryFilter, TenantFilter.class);
 
         firebaseAuthenticationFilter.ifAvailable(
+                filter -> http.addFilterBefore(filter, AuthorizationFilter.class));
+        suiteJwtAuthenticationFilter.ifAvailable(
                 filter -> http.addFilterBefore(filter, AuthorizationFilter.class));
 
         return http.build();

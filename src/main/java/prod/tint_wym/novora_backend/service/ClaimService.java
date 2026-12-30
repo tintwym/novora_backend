@@ -36,18 +36,21 @@ public class ClaimService {
     private final NotificationService notificationService;
     private final OrganizationRepository organizationRepository;
     private final ClaimPolicyService claimPolicyService;
+    private final AccountingIntegrationService accountingIntegrationService;
 
     public ClaimService(
             ExpenseClaimRepository claimRepository,
             EmployeeRepository employeeRepository,
             NotificationService notificationService,
             OrganizationRepository organizationRepository,
-            ClaimPolicyService claimPolicyService) {
+            ClaimPolicyService claimPolicyService,
+            AccountingIntegrationService accountingIntegrationService) {
         this.claimRepository = claimRepository;
         this.employeeRepository = employeeRepository;
         this.notificationService = notificationService;
         this.organizationRepository = organizationRepository;
         this.claimPolicyService = claimPolicyService;
+        this.accountingIntegrationService = accountingIntegrationService;
     }
 
     private UUID requireOrganizationId() {
@@ -293,6 +296,13 @@ public class ClaimService {
             }
         } catch (Exception ignored) {
             // best-effort
+        }
+        if (decision.equals("APPROVE")) {
+            try {
+                accountingIntegrationService.pushApprovedClaim(orgId, saved);
+            } catch (Exception ignored) {
+                // best-effort — pushApprovedClaim already logs + stores lastError
+            }
         }
         return toResponse(saved);
     }
