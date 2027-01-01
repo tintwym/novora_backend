@@ -55,4 +55,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run keep-alive.yml --ref "${GITHUB_REF_NAME}"
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # This job has no git checkout, so gh must be told the repo explicitly.
+          gh workflow run keep-alive.yml --repo "${GH_REPO}" --ref "${GITHUB_REF_NAME}"
